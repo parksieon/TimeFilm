@@ -43,7 +43,7 @@ const SAC_CONCERT: VenuePreset = {
 };
 
 // 예술의전당 IBK 챔버홀 (placeCode 17000515)
-// blockName ≠ grade — 1F A/B/C 블록은 공연마다 R/S 다르고, 2F 는 항상 A석.
+// 좌석 등급은 각 공연·회차의 seatMeta에서 확인한다.
 const IBK_CHAMBER: VenuePreset = {
   template: 'IBK_CHAMBER',
   name: '예술의전당 IBK챔버홀',
@@ -51,20 +51,20 @@ const IBK_CHAMBER: VenuePreset = {
   playSeq: '001',
   groups: [
     {
-      title: '1F (R/S석 — 공연마다 다름)',
+      title: '1F',
       blocks: [
-        { code: '001', label: '1F A블록', grade: 'R/S석', floor: '1F' },
-        { code: '002', label: '1F B블록', grade: 'R/S석', floor: '1F' },
-        { code: '003', label: '1F C블록', grade: 'R/S석', floor: '1F' },
+        { code: '001', label: '1F A블록', grade: '', floor: '1F' },
+        { code: '002', label: '1F B블록', grade: '', floor: '1F' },
+        { code: '003', label: '1F C블록', grade: '', floor: '1F' },
       ],
     },
     {
-      title: '2F (A석)',
+      title: '2F',
       blocks: [
-        { code: '004', label: '2F A블록', grade: 'A석', floor: '2F' },
-        { code: '005', label: '2F B블록', grade: 'A석', floor: '2F' },
-        { code: '006', label: '2F BOX1', grade: 'A석', floor: '2F' },
-        { code: '007', label: '2F BOX2', grade: 'A석', floor: '2F' },
+        { code: '004', label: '2F A블록', grade: '', floor: '2F' },
+        { code: '005', label: '2F B블록', grade: '', floor: '2F' },
+        { code: '006', label: '2F BOX1', grade: '', floor: '2F' },
+        { code: '007', label: '2F BOX2', grade: '', floor: '2F' },
       ],
     },
   ],

@@ -81,7 +81,7 @@ export async function GET(req: Request) {
 
   let layout: ResolvedLayout | null = null;
 
-  if (venueSnap.exists) {
+  if (venueSnap.exists && summary.venueTemplate !== 'IBK_CHAMBER') {
     const data = venueSnap.data() as VenueDoc;
     const age = Date.now() - (data.resolvedAt?.toMillis?.() ?? 0);
     if (age < VENUE_CACHE_TTL_MS && data.blocks?.length > 0) {
@@ -113,8 +113,8 @@ export async function GET(req: Request) {
     }
   }
 
-  // Persist for future lookups (don't block response on a write failure).
-  venueRef
+  // Registration validates the chosen block codes against this layout.
+  await venueRef
     .set(
       {
         placeCode: summary.placeCode,
@@ -134,6 +134,7 @@ export async function GET(req: Request) {
     meta: {
       goodsCode: summary.goodsCode,
       goodsName: summary.goodsName,
+      grades: summary.grades,
       placeCode: summary.placeCode,
       placeName: summary.placeName,
       playStartDate: summary.playStartDate,

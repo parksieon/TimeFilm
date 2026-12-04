@@ -1,6 +1,15 @@
 import { FieldPath, type DocumentSnapshot } from 'firebase-admin/firestore';
 import { adminDb } from '../firebase/admin';
-import type { ConcertDoc, SubscriberDoc, SubscriptionRow } from './firestoreSchema';
+import type { BlockSpec, ConcertDoc, SubscriberDoc, SubscriptionRow, VenueTemplate } from './firestoreSchema';
+import { getVenuePreset } from './venues';
+import type { BlockGroup } from './seatLayoutResolver';
+
+export async function venueGroups(template: VenueTemplate, placeCode: string, fallback: BlockSpec[] = []): Promise<BlockGroup[]> {
+  const preset = getVenuePreset(template);
+  if (preset) return preset.groups;
+  const doc = await adminDb().collection('venues').doc(placeCode).get();
+  return doc.get('groups') ?? [{ title: '구역', blocks: fallback }];
+}
 
 export async function listSubscriptions(uid: string): Promise<SubscriptionRow[]> {
   const db = adminDb();
@@ -32,6 +41,9 @@ export async function listSubscriptions(uid: string): Promise<SubscriptionRow[]>
     return [{
       id: snap.id, goodsCode: c.goodsCode, name: c.name, playSeq: c.playSeq,
       enabled: sub.enabled, myBlocks: (sub.blocks ?? []).length,
+      gradeNames: (sub.gradeCodes ?? []).map(code => c.grades?.find(g => g.code === code)?.name ?? code),
+      hasSnapshot: !!c.state?.measuredBlocks, readStatus: c.state?.readStatus,
+      exactSize: !!c.state?.measuredBlocks && Object.keys(c.state?.blockTotal ?? {}).length === c.state.measuredBlocks,
       totalAvail: c.state?.totalAvail ?? 0, totalSeats: c.state?.totalSeats ?? 0,
       updatedAt: c.state?.updatedAt?.toMillis() ?? null,
       playStartDate: c.playStartDate, playEndDate: c.playEndDate,

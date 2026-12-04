@@ -1,104 +1,64 @@
-// /lib/tickets/interpark.ts
-// Port of inline Python in monitor_mahler8.sh / monitor_chamber_a.sh.
-// Interpark seatStatus API:
-//   - up to 2 blockKeys per request (3+ returns partial/empty)
-//   - response: { data: [string, ...] } — one string per requested block, in order
-//   - each char = one seat; '0' = unavailable, anything else = available
-// Required headers: User-Agent + Referer (mimics browser).
+import type { SeatGrade, SeatReadState } from './firestoreSchema';
+import { availableCount, readStatusBatch, parseSeatLayout, type BlockGrades, type Performance } from './seatBitmap';
 
-const ENDPOINT = 'https://tickets.interpark.com/onestop/api/seatStatus';
-const REQUEST_TIMEOUT_MS = 5_000;
-
-export type SeatStatusParams = {
-  goodsCode: string;
-  placeCode: string;
-  playSeq: string;       // typically "001"
-  blockCodes: string[];  // e.g. ["201", "202", ...] or ["004", "005", ...]
-};
-
+export type SeatStatusParams = Performance & { blockCodes: string[] };
 export type SeatStatusResult = {
-  blockAvail: Record<string, number>;   // block code → available seat count
-  blockTotal: Record<string, number>;   // block code → total seat count in that block
-  totalAvail: number;
-  totalSeats: number;
+  bits: Record<string, string>; blockAvail: Record<string, number>; totalAvail: number;
+  status: SeatReadState; retryAfter: number;
 };
 
-const HEADERS = {
-  'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)',
-  Accept: 'application/json',
-};
-
-function pairBlocks<T>(arr: T[]): T[][] {
-  const out: T[][] = [];
-  for (let i = 0; i < arr.length; i += 2) out.push(arr.slice(i, i + 2));
-  return out;
-}
-
-function countAvail(data: string | null | undefined): number {
-  if (!data) return 0;
-  let n = 0;
-  for (let i = 0; i < data.length; i++) if (data[i] !== '0') n++;
-  return n;
-}
-
-async function fetchPair(
-  params: SeatStatusParams,
-  pair: string[]
-): Promise<{ data: (string | null)[] } | null> {
-  const keys = pair.map(b => `blockKeys=001%3A${encodeURIComponent(b)}`).join('&');
-  const url =
-    `${ENDPOINT}?goodsCode=${params.goodsCode}` +
-    `&placeCode=${params.placeCode}` +
-    `&playSeq=${params.playSeq}` +
-    `&${keys}` +
-    `&bizCode=WEBBR`;
-
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
-
-  try {
-    const res = await fetch(url, {
-      headers: {
-        ...HEADERS,
-        Referer: `https://tickets.interpark.com/goods/${params.goodsCode}`,
-      },
-      signal: controller.signal,
-      cache: 'no-store',
-    });
-    if (!res.ok) return null;
-    return (await res.json()) as { data: (string | null)[] };
-  } catch {
-    return null;
-  } finally {
-    clearTimeout(timer);
+async function readSeatResource(kind: 'seatStatus' | 'seatMeta', params: Performance, blocks: string[]) {
+  const url = new URL(`https://tickets.interpark.com/onestop/api/${kind}`);
+  for (const key of ['goodsCode', 'placeCode', 'playSeq'] as const) url.searchParams.set(key, params[key]);
+  for (const code of blocks) url.searchParams.append('blockKeys', `001:${code}`);
+  url.searchParams.set('bizCode', '61776');
+  const res = await fetch(url, {
+    headers: { Accept: 'application/json' }, redirect: 'error', cache: 'no-store', signal: AbortSignal.timeout(5000),
+  });
+  if (res.status === 429) {
+    const header = res.headers.get('Retry-After');
+    const until = header && /^\d+$/.test(header) ? Date.now() + Number(header) * 1000 : Date.parse(header ?? '');
+    return { payload: null, retryAfter: Math.max(Date.now() + 5 * 60_000, Number.isFinite(until) ? until : 0) };
   }
+  if (!res.ok) throw new Error('좌석 자료를 조회할 수 없습니다.');
+  return { payload: await res.json(), retryAfter: 0 };
 }
 
 export async function fetchSeatStatus(params: SeatStatusParams): Promise<SeatStatusResult> {
-  const pairs = pairBlocks(params.blockCodes);
+  const bits: Record<string, string> = {};
   const blockAvail: Record<string, number> = {};
-  const blockTotal: Record<string, number> = {};
+  const blocks = [...new Set(params.blockCodes)].filter(code => /^\d{1,5}$/.test(code));
+  let retryAfter = 0;
+  for (let i = 0; i < blocks.length; i += 16) {
+    const batch = blocks.slice(i, i + 16);
+    try {
+      const response = await readSeatResource('seatStatus', params, batch);
+      if (response.retryAfter) { retryAfter = response.retryAfter; break; }
+      // Without one slot per requested block the positional association is ambiguous.
+      const parsed = readStatusBatch(response.payload?.data, batch);
+      if (!parsed) break;
+      Object.assign(bits, parsed);
+      for (const [code, value] of Object.entries(parsed)) blockAvail[code] = availableCount(value);
+    } catch { break; }
+  }
+  const count = Object.keys(bits).length;
+  const status = retryAfter ? 'limited' : !count ? 'unavailable' : count < params.blockCodes.length ? 'partial' : 'ok';
+  return { bits, blockAvail, totalAvail: Object.values(blockAvail).reduce((a, b) => a + b, 0), status, retryAfter };
+}
 
-  const results = await Promise.all(pairs.map(p => fetchPair(params, p)));
-
-  results.forEach((res, i) => {
-    const pair = pairs[i];
-    if (!res || !Array.isArray(res.data)) {
-      // failed pair — leave blocks unmeasured; pollConcert treats missing as "no change"
-      return;
-    }
-    res.data.forEach((s, idx) => {
-      const block = pair[idx];
-      if (block == null) return;
-      const total = s ? s.length : 0;
-      const avail = countAvail(s);
-      blockTotal[block] = total;
-      blockAvail[block] = avail;
-    });
-  });
-
-  const totalAvail = Object.values(blockAvail).reduce((a, b) => a + b, 0);
-  const totalSeats = Object.values(blockTotal).reduce((a, b) => a + b, 0);
-
-  return { blockAvail, blockTotal, totalAvail, totalSeats };
+export async function fetchGradeLayout(params: SeatStatusParams, grades: SeatGrade[]) {
+  const blocks = [...new Set(params.blockCodes)].filter(code => /^\d{1,5}$/.test(code));
+  const maps: Record<string, BlockGrades> = {};
+  let retryAfter = 0;
+  for (let i = 0; i < blocks.length; i += 2) {
+    const batch = blocks.slice(i, i + 2);
+    try {
+      const response = await readSeatResource('seatMeta', params, batch);
+      if (response.retryAfter) { retryAfter = response.retryAfter; break; }
+      const parsed = parseSeatLayout(response.payload, params, batch, grades);
+      if (!Object.keys(parsed).length) break;
+      Object.assign(maps, parsed);
+    } catch { break; }
+  }
+  return { maps, retryAfter };
 }

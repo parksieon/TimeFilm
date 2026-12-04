@@ -15,7 +15,6 @@ type PushPayload = {
 const INVALID_TOKEN_ERRORS = new Set([
   'messaging/registration-token-not-registered',
   'messaging/invalid-registration-token',
-  'messaging/invalid-argument',
 ]);
 
 export async function pushToUser(uid: string, payload: PushPayload): Promise<{ sent: number; pruned: number }> {
@@ -33,8 +32,8 @@ export async function pushToUser(uid: string, payload: PushPayload): Promise<{ s
     tokens: tokenStrings,
     notification: { title: payload.title, body: payload.body },
     webpush: {
-      notification: { title: payload.title, body: payload.body, icon: '/icon.png' },
-      fcmOptions: { link: payload.url },
+      notification: { title: payload.title, body: payload.body, icon: '/tickets/icon-192.png' },
+      fcmOptions: { link: new URL(payload.url, 'https://timefilm.vercel.app').href },
     },
     data: { url: payload.url },
   });

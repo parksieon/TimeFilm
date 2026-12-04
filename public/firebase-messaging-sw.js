@@ -16,34 +16,6 @@ firebase.initializeApp({
   appId: '1:725534168921:web:b85289fe3a147fb7ad1e48',
 });
 
-const messaging = firebase.messaging();
-
-// Background message handler — fires when the page is not visible.
-messaging.onBackgroundMessage(payload => {
-  const title = payload.notification?.title || '취소표 알림';
-  const body = payload.notification?.body || '';
-  const url = payload.data?.url || '/tickets';
-
-  self.registration.showNotification(title, {
-    body,
-    icon: '/icon.png',
-    badge: '/icon.png',
-    tag: payload.data?.goodsCode || 'ticket-alert',
-    data: { url },
-    requireInteraction: true,
-  });
-});
-
-// Clicking the OS notification opens the deep-link.
-self.addEventListener('notificationclick', event => {
-  event.notification.close();
-  const url = event.notification.data?.url || '/tickets';
-  event.waitUntil(
-    clients.matchAll({ type: 'window', includeUncontrolled: true }).then(windowClients => {
-      for (const c of windowClients) {
-        if (c.url.includes(url) && 'focus' in c) return c.focus();
-      }
-      if (clients.openWindow) return clients.openWindow(url);
-    })
-  );
-});
+// Notification payloads are displayed by FCM in the background.
+// The SDK opens the HTTPS link supplied in webpush.fcmOptions.
+firebase.messaging();

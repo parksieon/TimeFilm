@@ -1,4 +1,4 @@
-import type { VenueTemplate } from './firestoreSchema';
+import type { SeatGrade, VenueTemplate } from './firestoreSchema';
 
 const PRODUCT_BASE = 'https://nol.yanolja.com/ticket/products';
 
@@ -18,6 +18,7 @@ export function extractGoodsCode(input: string): string | null {
 }
 
 export type GoodsMeta = {
+  grades: SeatGrade[];
   goodsCode: string;
   goodsName: string;
   placeCode: string;
@@ -69,6 +70,22 @@ function readDetailObject(model: string, start: number): Record<string, unknown>
   return null;
 }
 
+function readGrades(model: string): SeatGrade[] {
+  const match = /[{,]\s*"prices"\s*:\s*(?=\{)/.exec(model);
+  if (!match) return [];
+  const prices = readDetailObject(model, match.index + match[0].length);
+  const grades = new Map<string, string>();
+  if (Array.isArray(prices?.all)) {
+    for (const row of prices.all) {
+      if (!row || typeof row.seatGradeName !== 'string') continue;
+      const code = String(row.seatGrade ?? '');
+      const name = row.seatGradeName.trim();
+      if (/^[a-zA-Z0-9_-]{1,16}$/.test(code) && name && name.length <= 60) grades.set(code, name);
+    }
+  }
+  return Array.from(grades, ([code, name]) => ({ code, name }));
+}
+
 function parseGoodsSummary(html: string, goodsCode: string): GoodsMeta {
   const model = readProductModel(html);
   for (const match of model.matchAll(/[{,]\s*"goodsDetail"\s*:\s*(?=\{)/g)) {
@@ -84,6 +101,7 @@ function parseGoodsSummary(html: string, goodsCode: string): GoodsMeta {
     const template = PLACE_CODE_TO_TEMPLATE[placeCode] ?? 'CUSTOM';
     return {
       goodsCode, goodsName, placeCode, placeName,
+      grades: readGrades(model),
       playStartDate: compactDate(detail.playStartDate),
       playEndDate: compactDate(detail.playEndDate),
       venueTemplate: template,

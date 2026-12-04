@@ -1,113 +1,90 @@
-// /lib/tickets/poll.ts
-// Core polling logic — runs inside /api/cron/poll for every enabled concert.
-// 1. Calls Interpark for the union of all subscribers' blocks.
-// 2. Diffs against state.blockAvail; finds blocks where availability *increased*.
-// 3. For each subscriber whose interests intersect the increased blocks, sends FCM push.
-// 4. Writes an alert doc + updates state.
 import { Timestamp, type DocumentSnapshot } from 'firebase-admin/firestore';
-import { adminDb } from '../firebase/admin';
 import { fetchSeatStatus } from './interpark';
+import { loadGradeLayout } from './gradeLayout';
+import { availableByGrade, fitsBlock, newlyAvailable, personalChanges, type BlockGrades } from './seatBitmap';
 import { pushToUser } from './fcm';
-import type { ConcertDoc, SubscriberDoc, BlockSpec } from './firestoreSchema';
+import type { ConcertDoc, ConcertState, SubscriberDoc } from './firestoreSchema';
 
 export type PollOutcome = {
   goodsCode: string;
   ok: boolean;
-  initial?: boolean;
   notified?: number;
   increased?: { code: string; delta: number; label: string }[];
   error?: string;
 };
 
-function findLabel(blocks: BlockSpec[], code: string): string {
-  return blocks.find(b => b.code === code)?.label ?? code;
-}
-
 export async function pollConcert(doc: DocumentSnapshot): Promise<PollOutcome> {
   const data = doc.data() as ConcertDoc | undefined;
-  if (!data) return { goodsCode: doc.id, ok: false, error: 'empty doc' };
-
+  if (!data?.blocks?.length) return { goodsCode: doc.id, ok: false, error: 'no blocks' };
   const { goodsCode, placeCode, playSeq, blocks } = data;
-  if (!blocks || blocks.length === 0) {
-    return { goodsCode, ok: false, error: 'no blocks' };
+  const started = Timestamp.now();
+  if ((data.state?.retryAfter ?? 0) > started.toMillis()) {
+    return { goodsCode, ok: false, error: 'limited' };
   }
-
-  let result;
-  try {
-    result = await fetchSeatStatus({
-      goodsCode,
-      placeCode,
-      playSeq,
-      blockCodes: blocks.map(b => b.code),
-    });
-  } catch (e) {
-    return { goodsCode, ok: false, error: (e as Error).message };
+  const params = { goodsCode, placeCode, playSeq, blockCodes: blocks.map(b => b.code) };
+  const result = await fetchSeatStatus(params);
+  const measured = Object.keys(result.bits);
+  const catalog = data.grades ?? [];
+  let maps: Record<string, BlockGrades> = {};
+  let retryAfter = result.retryAfter;
+  if (measured.length && !retryAfter) {
+    const candidates = newlyAvailable(data.state?.blockBits ?? {}, result.bits, {}, data.state?.pendingGradeBits).pending;
+    const layout = await loadGradeLayout(doc.ref, { ...params, blockCodes: measured }, catalog, candidates, result.bits);
+    maps = layout.maps;
+    retryAfter = layout.retryAfter;
   }
-
-  const prev = data.state?.blockAvail ?? {};
-  const curr = result.blockAvail;
-  const hadPrev = Object.keys(prev).length > 0;
-
-  // First-time poll for this concert: only record state, never alert (prevents spurious "everything is new" alerts).
-  if (!hadPrev) {
-    await doc.ref.update({
-      'state.blockAvail': curr,
-      'state.totalAvail': result.totalAvail,
-      'state.totalSeats': result.totalSeats,
-      'state.updatedAt': Timestamp.now(),
-      updatedAt: Timestamp.now(),
-    });
-    return { goodsCode, ok: true, initial: true };
-  }
-
-  // Compute per-block increases.
-  const increased: { code: string; delta: number; label: string }[] = [];
-  for (const code of Object.keys(curr)) {
-    const pv = prev[code] ?? 0;
-    const cv = curr[code];
-    if (cv > pv) increased.push({ code, delta: cv - pv, label: findLabel(blocks, code) });
-  }
-
-  // Update state regardless of whether anyone was notified.
-  await doc.ref.update({
-    'state.blockAvail': curr,
-    'state.totalAvail': result.totalAvail,
-    'state.totalSeats': result.totalSeats,
-    'state.updatedAt': Timestamp.now(),
-    updatedAt: Timestamp.now(),
+  // Overlapping cron invocations must not notify twice or overwrite a newer snapshot.
+  const changes = await doc.ref.firestore.runTransaction(async tx => {
+    const current = (await tx.get(doc.ref)).data() as ConcertDoc | undefined;
+    if (!current?.enabled || (current.state?.checkedAt?.toMillis() ?? 0) >= started.toMillis()) return [];
+    const previous = current.state;
+    if (!measured.length) {
+      tx.update(doc.ref, { 'state.checkedAt': started, 'state.readStatus': result.status, 'state.retryAfter': retryAfter });
+      return [];
+    }
+    const blockTotal: Record<string, number> = {};
+    const blockGradeAvail: Record<string, Record<string, number>> = {};
+    const gradedSeats: Record<string, number> = {};
+    const mappedBlocks: string[] = [];
+    for (const code of measured) {
+      const map = maps[code];
+      if (!fitsBlock(result.bits[code], map)) continue;
+      blockTotal[code] = map.size;
+      gradedSeats[code] = map.codes.filter(Boolean).length;
+      blockGradeAvail[code] = availableByGrade(result.bits[code], map);
+      if (map.codes.length === map.size && map.codes.every(Boolean)) mappedBlocks.push(code);
+    }
+    const diff = newlyAvailable(previous?.blockBits ?? {}, result.bits, maps, previous?.pendingGradeBits);
+    const state: ConcertState = {
+      pendingGradeBits: diff.pending,
+      gradedSeats, blockGradeAvail,
+      blockBits: { ...previous?.blockBits, ...result.bits }, blockAvail: result.blockAvail, blockTotal,
+      totalAvail: result.totalAvail, totalSeats: Object.values(blockTotal).reduce((a, b) => a + b, 0),
+      measuredBlocks: measured.length, mappedBlocks, updatedAt: started, checkedAt: started,
+      readStatus: result.status, retryAfter,
+    };
+    tx.update(doc.ref, { state, updatedAt: started });
+    return diff.changes;
   });
 
-  if (increased.length === 0) return { goodsCode, ok: true, notified: 0, increased: [] };
-
-  // Notify subscribers whose own block selection intersects the increased blocks.
-  const subsSnap = await doc.ref.collection('subscribers').where('enabled', '==', true).get();
-  const increasedCodes = new Set(increased.map(i => i.code));
-
-  const notifiedUids: string[] = [];
-  await Promise.allSettled(
-    subsSnap.docs.map(async s => {
-      const sub = s.data() as SubscriberDoc;
-      const subCodes = new Set((sub.blocks ?? []).map(b => b.code));
-      const overlap = increased.filter(i => subCodes.has(i.code));
-      if (overlap.length === 0) return;
-
-      const summary = overlap.map(i => `${i.label} +${i.delta}`).join(', ');
-      const title = `🚨 ${data.name} 취소표!`;
-      const body = `${summary}`;
-      const url = `/tickets/${goodsCode}`;
-      const { sent } = await pushToUser(s.id, { title, body, url });
-      if (sent > 0) notifiedUids.push(s.id);
-    })
-  );
-
-  // Append alert history doc.
-  const alertRef = doc.ref.collection('alerts').doc();
-  await alertRef.set({
-    increasedBlocks: increased,
-    totalDelta: increased.reduce((a, b) => a + b.delta, 0),
-    sentAt: Timestamp.now(),
-    notifiedUids,
+  if (!changes.length) return { goodsCode, ok: measured.length > 0, notified: 0, ...(measured.length ? {} : { error: result.status }) };
+  const labels = new Map(blocks.map(b => [b.code, b.label]));
+  const increased = changes.filter(c => c.delta > 0).map(c => ({ code: c.code, delta: c.delta, label: labels.get(c.code) ?? c.code }));
+  const subs = await doc.ref.collection('subscribers').where('enabled', '==', true).get();
+  const deliveries = await Promise.allSettled(subs.docs.map(async s => {
+    const sub = s.data() as SubscriberDoc;
+    // A malformed saved filter must never expand a subscription to all grades.
+    if (sub.gradeCodes !== undefined && !Array.isArray(sub.gradeCodes)) return false;
+    const hits = personalChanges(changes, (sub.blocks ?? []).map(b => b.code), sub.gradeCodes, catalog);
+    if (!hits.length) return false;
+    const body = hits.map(h => [h.gradeName, labels.get(h.code) ?? h.code, `+${h.delta}석`].filter(Boolean).join(' ')).join(', ');
+    const { sent } = await pushToUser(s.id, { title: `${data.name} 취소표`, body, url: `/tickets/${doc.id}` });
+    return sent > 0;
+  }));
+  const notified = deliveries.filter(d => d.status === 'fulfilled' && d.value).length;
+  if (increased.length) await doc.ref.collection('alerts').add({
+    increasedBlocks: increased, totalDelta: increased.reduce((sum, b) => sum + b.delta, 0),
+    sentAt: started, notifiedCount: notified,
   });
-
-  return { goodsCode, ok: true, notified: notifiedUids.length, increased };
+  return { goodsCode, ok: true, notified, increased };
 }

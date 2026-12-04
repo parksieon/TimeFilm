@@ -3,6 +3,7 @@
 // that exposes Firebase Auth state. If you need a stricter login gate, render
 // a sign-in prompt here when there's no user.
 import type { ReactNode } from 'react';
+import { ForegroundAlert } from '@/components/tickets/ForegroundAlert';
 
 export const metadata = {
   title: '취소표 모니터', manifest: '/tickets/manifest.webmanifest',
@@ -22,6 +23,7 @@ export default function TicketsLayout({ children }: { children: ReactNode }) {
           지원 공연장: 예술의전당 콘서트홀 · IBK챔버홀 · 롯데콘서트홀
         </p>
       </header>
+      <ForegroundAlert />
       {children}
     </div>
   );

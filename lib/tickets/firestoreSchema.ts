@@ -18,7 +18,21 @@ export type BlockSpec = {
   floor?: string;      // e.g. "1F", "2F", "3F"
 };
 
+export type SeatGrade = { code: string; name: string };
+
+export type SeatReadState = 'ok' | 'partial' | 'limited' | 'unavailable';
+
 export type ConcertState = {
+  blockBits?: Record<string, string>;
+  pendingGradeBits?: Record<string, string>;
+  blockTotal?: Record<string, number>;
+  checkedAt?: Timestamp;
+  retryAfter?: number;
+  readStatus?: SeatReadState;
+  measuredBlocks?: number;
+  mappedBlocks?: string[];
+  blockGradeAvail?: Record<string, Record<string, number>>;
+  gradedSeats?: Record<string, number>;
   blockAvail: Record<string, number>;   // block code → available seat count
   totalAvail: number;
   totalSeats: number;
@@ -26,6 +40,7 @@ export type ConcertState = {
 };
 
 export type ConcertDoc = {
+  grades?: SeatGrade[];
   goodsCode: string;
   placeCode: string;
   playSeq: string;
@@ -44,6 +59,7 @@ export type ConcertDoc = {
 };
 
 export type SubscriberDoc = {
+  gradeCodes?: string[];                // absent/empty on older subscriptions means all grades
   uid: string;
   blocks: BlockSpec[];                  // subset of ConcertDoc.blocks
   enabled: boolean;
@@ -51,6 +67,10 @@ export type SubscriberDoc = {
 };
 
 export type SubscriptionRow = {
+  gradeNames?: string[];
+  readStatus?: SeatReadState;
+  hasSnapshot?: boolean;
+  exactSize?: boolean;
   id: string;
   goodsCode: string;
   name: string;

@@ -6,8 +6,13 @@ import Link from 'next/link';
 import { useState } from 'react';
 import { getAuth } from 'firebase/auth';
 import { firebaseApp } from '@/lib/firebase';
+import type { SeatReadState } from '@/lib/tickets/firestoreSchema';
 
 type Props = {
+  gradeNames?: string[];
+  hasSnapshot: boolean;
+  exactSize: boolean;
+  readStatus?: SeatReadState;
   concertId: string;
   playSeq: string;
   goodsCode: string;
@@ -39,6 +44,10 @@ function todayYYYYMMDD_KST(): string {
 export function ConcertCard({
   concertId,
   playSeq,
+  gradeNames,
+  hasSnapshot,
+  exactSize,
+  readStatus,
   goodsCode,
   name,
   subscriberEnabled,
@@ -129,9 +138,11 @@ export function ConcertCard({
 
       <div className="mt-3 grid grid-cols-3 gap-2 text-center">
         <Stat label="내 블록" value={String(myBlockCount)} />
-        <Stat label="현재 가능" value={totalSeats ? `${totalAvail}석` : '미확인'} highlight={totalAvail > 0} />
-        <Stat label="조회한 좌석" value={totalSeats ? `${totalSeats}석` : '—'} />
+        <Stat label="마지막 잔여석" value={hasSnapshot ? `${totalAvail}석` : '미확인'} highlight={hasSnapshot && totalAvail > 0} />
+        <Stat label="조회한 좌석" value={exactSize ? `${totalSeats}석` : '—'} />
       </div>
+      <p className="mt-2 text-xs">알림 등급 · {gradeNames?.length ? gradeNames.join(' · ') : '전체 등급'}</p>
+      {readStatus && readStatus !== 'ok' && <p className="text-xs text-amber-800">{readStatus === 'limited' ? '예매처 조회 제한 중' : readStatus === 'partial' ? '일부 구역만 확인됨' : '예매처 좌석 조회 실패'}</p>}
 
       <div className="mt-3 flex items-center justify-between text-xs text-gray-500">
         {error && <span role="alert" className="text-red-600">{error}</span>}

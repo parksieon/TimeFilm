@@ -11,11 +11,13 @@ import { getAuth } from 'firebase/auth';
 import { firebaseApp } from '@/lib/firebase';
 import { BlockPicker, type BlockPickerGroup } from './BlockPicker';
 import { extractGoodsCode } from '@/lib/tickets/interparkMeta';
-import type { BlockSpec, VenueTemplate } from '@/lib/tickets/firestoreSchema';
+import type { BlockSpec, SeatGrade, VenueTemplate } from '@/lib/tickets/firestoreSchema';
+import { GradePicker } from './GradePicker';
 
 type LookupResponse = {
   ok: true;
   meta: {
+    grades: SeatGrade[];
     goodsCode: string;
     goodsName: string;
     placeCode: string;
@@ -39,6 +41,7 @@ export function AddConcertModule() {
   const [looking, setLooking] = useState(false);
   const [data, setData] = useState<LookupResponse | null>(null);
   const [blocks, setBlocks] = useState<BlockSpec[]>([]);
+  const [gradeCodes, setGradeCodes] = useState<string[]>([]);
   const [playSeq, setPlaySeq] = useState('001');
   const [showBlocks, setShowBlocks] = useState(false);
   const [submitting, setSubmitting] = useState(false);
@@ -48,6 +51,7 @@ export function AddConcertModule() {
     setError(null);
     setData(null);
     setBlocks([]);
+    setGradeCodes([]);
     if (!raw.trim()) return;
     const goodsCode = extractGoodsCode(raw);
     if (!goodsCode) {
@@ -71,7 +75,8 @@ export function AddConcertModule() {
       const j = (await res.json()) as LookupResponse;
       if (signal.aborted) return;
       setData(j);
-      setPlaySeq(j.defaults.playSeq);
+      const linkedSeq = raw.match(/[?&]playSeq=(\d{3})(?=[&#]|$)/i)?.[1];
+      setPlaySeq(linkedSeq ?? j.defaults.playSeq);
       setBlocks(j.defaults.blocks);
     } catch (e) {
       if (!signal.aborted) setError((e as Error).message);
@@ -115,12 +120,14 @@ export function AddConcertModule() {
           venueTemplate: data.meta.venueTemplate,
           name: data.meta.goodsName,
           blocks,
+          gradeCodes,
           playStartDate: data.meta.playStartDate || undefined,
           playEndDate: data.meta.playEndDate || undefined,
         }),
       });
       if (!res.ok) throw new Error(await res.text());
-      router.push(`/tickets/${data.meta.goodsCode}`);
+      const saved = await res.json();
+      router.push(`/tickets/${saved.concertId ?? data.meta.goodsCode}`);
       router.refresh();
     } catch (e) {
       setError((e as Error).message);
@@ -172,6 +179,7 @@ export function AddConcertModule() {
             </div>
           </div>
 
+          <GradePicker grades={data.meta.grades} value={gradeCodes} onChange={setGradeCodes} />
           <div className="text-sm">
             모니터링할 블록 <span className="text-gray-500">({blocks.length}/{data.layout.blockCount}개 선택)</span>
             <button
@@ -194,6 +202,7 @@ export function AddConcertModule() {
               <span>playSeq (회차)</span>
               <input
                 value={playSeq}
+                pattern="[0-9]{3}" maxLength={3} required
                 onChange={e => setPlaySeq(e.target.value)}
                 className="ml-2 border rounded px-2 py-0.5 font-mono w-20"
               />
@@ -216,7 +225,7 @@ export function AddConcertModule() {
       </div>
 
       <p className="text-xs text-gray-500">
-        같은 goodsCode 를 다른 사람이 이미 등록했다면 새 공연이 만들어지지 않고 본인이 구독자로 추가됨.
+        알림 등급과 블록은 이 계정의 공연·회차별 구독에 저장됩니다.
       </p>
     </form>
   );

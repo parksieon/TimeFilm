@@ -45,7 +45,7 @@ test('reads only the requested product across chunks, including escaped text and
   });
   assert.deepEqual(await fetchGoodsSummary(code), {
     ...detail, goodsName, playStartDate: '20261215', playEndDate: '20261216',
-    venueTemplate: 'SAC_CONCERT', supported: true,
+    venueTemplate: 'SAC_CONCERT', supported: true, grades: [],
   });
   assert.equal(fetch.mock.callCount(), 1);
 });
@@ -59,6 +59,18 @@ test('preserves an unknown venue and an open-ended run', async t => {
   assert.equal(meta.venueTemplate, 'CUSTOM');
   assert.equal(meta.supported, false);
   assert.equal(meta.playEndDate, '');
+});
+
+test('offers each official seat grade once regardless of price discounts', async t => {
+  const prices = { all: [
+    { seatGrade: '7', seatGradeName: 'R석', priceGrade: '01' },
+    { seatGrade: '7', seatGradeName: 'R석', priceGrade: '02' },
+    { seatGrade: '1', seatGradeName: 'S석', priceGrade: '01' },
+  ] };
+  const chunk = 'a:' + JSON.stringify({ goodsDetail: detail, prices });
+  t.mock.method(globalThis, 'fetch', async () =>
+    new Response('<script>self.__next_f.push(' + JSON.stringify([1, chunk]) + ')</script>'));
+  assert.deepEqual((await fetchGoodsSummary(code)).grades, [{ code: '7', name: 'R석' }, { code: '1', name: 'S석' }]);
 });
 
 test('does not substitute an unrelated product or retry a rate-limited page', async t => {
