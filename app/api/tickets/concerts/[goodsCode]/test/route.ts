@@ -1,10 +1,10 @@
 // /app/api/tickets/concerts/[goodsCode]/test/route.ts
-// GET: fetch current seat status on demand (does NOT modify state or send alerts).
+// GET: reuse the shared one-minute seat reading without dispatching subscriber alerts.
 // Useful for the "Test" button on the dashboard to verify the concert is set up right.
 import { NextResponse } from 'next/server';
 import { getAuth } from 'firebase-admin/auth';
 import { adminDb } from '@/lib/firebase/admin';
-import { fetchSeatStatus } from '@/lib/tickets/interpark';
+import { sharedSeatRead } from '@/lib/tickets/sharedSeatRead';
 import { fitsBlock } from '@/lib/tickets/seatBitmap';
 import type { BlockGrades } from '@/lib/tickets/seatBitmap';
 import type { ConcertDoc } from '@/lib/tickets/firestoreSchema';
@@ -29,16 +29,20 @@ export async function GET(req: Request, { params }: { params: Promise<{ goodsCod
   if (!snap.exists) return NextResponse.json({ error: 'not found' }, { status: 404 });
   const data = snap.data() as ConcertDoc;
   if (!(await snap.ref.collection('subscribers').doc(uid).get()).exists) return new NextResponse('Forbidden', { status: 403 });
-  if ((data.state?.retryAfter ?? 0) > Date.now()) return NextResponse.json({ error: '예매처가 조회를 일시 제한했습니다.' }, { status: 429 });
-
-  const result = await fetchSeatStatus({
+  const read = await sharedSeatRead(snap.ref, {
     goodsCode: data.goodsCode,
     placeCode: data.placeCode,
     playSeq: data.playSeq,
     blockCodes: data.blocks.map(b => b.code),
   });
 
-  if (result.retryAfter) await snap.ref.update({ 'state.retryAfter': result.retryAfter, 'state.readStatus': 'limited' });
+  if (read.kind !== 'ready') {
+    const limited = read.kind === 'limited';
+    return NextResponse.json({ error: limited ? '예매처가 좌석 조회를 제한했습니다.' : '같은 공연의 좌석을 확인하고 있습니다.',
+      retryAfter: read.until }, { status: limited ? 429 : 503,
+      headers: { 'Retry-After': String(Math.max(1, Math.ceil((read.until - Date.now()) / 1000))), 'Cache-Control': 'private, no-store' } });
+  }
+  const result = read.value.result;
   if (!Object.keys(result.bits).length) return NextResponse.json({ error: result.retryAfter
     ? '예매처가 조회를 일시 제한했습니다.' : '좌석 상태를 확인할 수 없습니다.' }, { status: result.retryAfter ? 429 : 502 });
   const layout = (await snap.ref.collection('layout').doc('seatMeta').get()).data();
@@ -52,6 +56,7 @@ export async function GET(req: Request, { params }: { params: Promise<{ goodsCod
 
   return NextResponse.json({
     ok: true,
+    observedAt: read.value.at,
     totalAvail: result.totalAvail,
     totalSeats: breakdown.every(b => b.total !== null) ? breakdown.reduce((n, b) => n + b.total!, 0) : null,
     partial: result.status !== 'ok',

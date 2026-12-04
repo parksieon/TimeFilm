@@ -8,7 +8,7 @@ import { useAuth } from '@/context/auth-context';
 
 export function ForegroundAlert() {
   const { user } = useAuth();
-  const [message, setMessage] = useState<{ title: string; body: string; url: string } | null>(null);
+  const [message, setMessage] = useState<{ uid: string; title: string; body: string; url: string } | null>(null);
   useEffect(() => {
     let active = true;
     let unsubscribe: (() => void) | undefined;
@@ -17,12 +17,12 @@ export function ForegroundAlert() {
       unsubscribe = onMessage(getMessaging(firebaseApp), payload => {
         const url = payload.data?.url;
         if (!url || !/^\/tickets\/\d+(?:__\d{3})?$/.test(url)) return;
-        setMessage({ url, title: payload.notification?.title ?? '취소표 알림', body: payload.notification?.body ?? '' });
+        setMessage({ uid: user.uid, url, title: payload.notification?.title ?? '취소표 알림', body: payload.notification?.body ?? '' });
       });
     }).catch(() => {});
     return () => { active = false; unsubscribe?.(); };
   }, [user]);
-  if (!user || !message) return null;
+  if (!user || !message || message.uid !== user.uid) return null;
   return <aside role="status" className="mb-4 rounded border border-blue-200 bg-blue-50 p-3 text-sm">
     <Link className="font-semibold underline" href={message.url}>{message.title}</Link>
     <p>{message.body}</p>

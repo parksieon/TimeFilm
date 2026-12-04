@@ -8,7 +8,7 @@ import { GradePicker } from './GradePicker';
 
 type Settings = { grades: SeatGrade[]; gradeCodes: string[]; blocks: BlockSpec[]; groups: BlockPickerGroup[] };
 
-export function SubscriptionGrades({ id, user, state }: { id: string; user: User; state: ConcertState }) {
+export function SubscriptionGrades({ id, user, state }: { id: string; user: User; state: Pick<ConcertState, 'mappedBlocks' | 'gradedSeats'> }) {
   const [settings, setSettings] = useState<Settings | null>(null);
   const [missing, setMissing] = useState(false);
   const [selection, setSelection] = useState<string[]>([]);

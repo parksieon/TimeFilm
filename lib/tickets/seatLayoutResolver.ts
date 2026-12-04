@@ -63,12 +63,14 @@ async function fetchPair(
       cache: 'no-store',
       signal: ac.signal,
     });
-    if (!res.ok) return [];
-    const j = (await res.json()) as unknown;
-    const arr = Array.isArray(j) ? (j as RawBlock[]) : (Object.values(j as object) as RawBlock[]);
-    return arr;
-  } catch {
-    return [];
+    if (!res.ok) {
+      const error = new Error(res.status === 429 ? '예매처가 좌석 배치 조회를 제한했습니다.' : '좌석 배치 조회에 실패했습니다.');
+      throw Object.assign(error, { status: res.status, retryAfter: res.headers.get('Retry-After') });
+    }
+    const payload: unknown = await res.json();
+    const data = payload && typeof payload === 'object' && 'data' in payload ? payload.data : payload;
+    if (!data || typeof data !== 'object') throw new Error('좌석 배치 응답을 읽을 수 없습니다.');
+    return (Array.isArray(data) ? data : Object.values(data)) as RawBlock[];
   } finally {
     clearTimeout(timer);
   }

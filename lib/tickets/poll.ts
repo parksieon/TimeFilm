@@ -1,5 +1,5 @@
 import { Timestamp, type DocumentSnapshot } from 'firebase-admin/firestore';
-import { fetchSeatStatus } from './interpark';
+import { hasPendingSeatRead, sharedSeatRead } from './sharedSeatRead';
 import { loadGradeLayout } from './gradeLayout';
 import { availableByGrade, fitsBlock, newlyAvailable, personalChanges, type BlockGrades } from './seatBitmap';
 import { pushToUser } from './fcm';
@@ -17,29 +17,36 @@ export async function pollConcert(doc: DocumentSnapshot): Promise<PollOutcome> {
   const data = doc.data() as ConcertDoc | undefined;
   if (!data?.blocks?.length) return { goodsCode: doc.id, ok: false, error: 'no blocks' };
   const { goodsCode, placeCode, playSeq, blocks } = data;
-  const started = Timestamp.now();
-  if ((data.state?.retryAfter ?? 0) > started.toMillis()) {
+  if ((data.state?.retryAfter ?? 0) > Date.now() && !hasPendingSeatRead(data.state?.pendingSeatReadAt, data.state?.checkedAt?.toMillis() ?? 0, Date.now())) {
     return { goodsCode, ok: false, error: 'limited' };
   }
   const params = { goodsCode, placeCode, playSeq, blockCodes: blocks.map(b => b.code) };
-  const result = await fetchSeatStatus(params);
+  const read = await sharedSeatRead(doc.ref, params, true);
+  if (read.kind !== 'ready') return { goodsCode, ok: false, error: read.kind };
+  const result = read.value.result;
+  const started = Timestamp.fromMillis(read.value.at);
+  if ((data.state?.checkedAt?.toMillis() ?? 0) >= read.value.at) return { goodsCode, ok: true, notified: 0 };
   const measured = Object.keys(result.bits);
   const catalog = data.grades ?? [];
   let maps: Record<string, BlockGrades> = {};
   let retryAfter = result.retryAfter;
-  if (measured.length && !retryAfter) {
+  if (measured.length) {
     const candidates = newlyAvailable(data.state?.blockBits ?? {}, result.bits, {}, data.state?.pendingGradeBits).pending;
-    const layout = await loadGradeLayout(doc.ref, { ...params, blockCodes: measured }, catalog, candidates, result.bits);
+    const layout = await loadGradeLayout(doc.ref, { ...params, blockCodes: measured }, catalog, candidates, result.bits, retryAfter > Date.now());
     maps = layout.maps;
-    retryAfter = layout.retryAfter;
+    retryAfter = Math.max(retryAfter, layout.retryAfter);
   }
   // Overlapping cron invocations must not notify twice or overwrite a newer snapshot.
   const changes = await doc.ref.firestore.runTransaction(async tx => {
     const current = (await tx.get(doc.ref)).data() as ConcertDoc | undefined;
     if (!current?.enabled || (current.state?.checkedAt?.toMillis() ?? 0) >= started.toMillis()) return [];
     const previous = current.state;
+    const pendingLimit = Math.max(previous?.retryAfter ?? 0, retryAfter);
+    const effectiveRetry = pendingLimit > Date.now() ? pendingLimit : 0;
+    const readStatus = effectiveRetry ? 'limited' : result.status;
+    tx.set(doc.ref.collection('signals').doc('status'), { observedAt: Timestamp.now() });
     if (!measured.length) {
-      tx.update(doc.ref, { 'state.checkedAt': started, 'state.readStatus': result.status, 'state.retryAfter': retryAfter });
+      tx.update(doc.ref, { 'state.checkedAt': started, 'state.readStatus': readStatus, 'state.retryAfter': effectiveRetry });
       return [];
     }
     const blockTotal: Record<string, number> = {};
@@ -60,8 +67,8 @@ export async function pollConcert(doc: DocumentSnapshot): Promise<PollOutcome> {
       gradedSeats, blockGradeAvail,
       blockBits: { ...previous?.blockBits, ...result.bits }, blockAvail: result.blockAvail, blockTotal,
       totalAvail: result.totalAvail, totalSeats: Object.values(blockTotal).reduce((a, b) => a + b, 0),
-      measuredBlocks: measured.length, mappedBlocks, updatedAt: started, checkedAt: started,
-      readStatus: result.status, retryAfter,
+      measuredBlocks: measured.length, mappedBlocks, updatedAt: started, checkedAt: started, lastRequestAt: read.value.at,
+      readStatus, retryAfter: effectiveRetry,
     };
     tx.update(doc.ref, { state, updatedAt: started });
     return diff.changes;
@@ -82,9 +89,15 @@ export async function pollConcert(doc: DocumentSnapshot): Promise<PollOutcome> {
     return sent > 0;
   }));
   const notified = deliveries.filter(d => d.status === 'fulfilled' && d.value).length;
-  if (increased.length) await doc.ref.collection('alerts').add({
-    increasedBlocks: increased, totalDelta: increased.reduce((sum, b) => sum + b.delta, 0),
-    sentAt: started, notifiedCount: notified,
-  });
+  if (increased.length) {
+    const batch = doc.ref.firestore.batch();
+    batch.set(doc.ref.collection('alerts').doc(), {
+      increasedBlocks: increased, totalDelta: increased.reduce((sum, b) => sum + b.delta, 0),
+      sentAt: started, notifiedCount: notified,
+    });
+    batch.update(doc.ref, { lastAlertAt: started });
+    batch.set(doc.ref.collection('signals').doc('status'), { observedAt: Timestamp.now() });
+    await batch.commit();
+  }
   return { goodsCode, ok: true, notified, increased };
 }

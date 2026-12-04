@@ -66,7 +66,7 @@ service cloud.firestore {
 
     // usernames — 본인 uid 매칭된 문서만 생성/삭제, 수정 불가 (스쿼팅 방지)
     match /usernames/{username} {
-      allow read: if true;
+      allow get: if true;
       allow create: if request.auth != null
         && isValidUsername(username)
         && request.resource.data.uid == request.auth.uid
@@ -84,53 +84,44 @@ service cloud.firestore {
 
     // 공연(취소표 모니터) — 전역 공유. Admin SDK만 write
     match /concerts/{cid} {
-      allow read: if request.auth != null;
-      allow write: if false;
+      // 상세 원본의 회원 식별자는 서버에만 남기고, 구독자는 화면 갱신 신호만 읽는다.
+      match /signals/status {
+        allow get: if request.auth != null
+          && exists(/databases/$(database)/documents/concerts/$(cid)/subscribers/$(request.auth.uid));
+      }
 
-      // 구독자 — 본인 uid 매칭된 문서만 self-write
+      // 구독과 공연의 구독자 수는 서버 트랜잭션에서 함께 갱신한다.
       match /subscribers/{uid} {
-        allow read: if request.auth != null;
-        allow write: if request.auth != null && request.auth.uid == uid;
+        allow get: if isOwner(uid);
       }
 
-      // 알림 이력 — read-only (Admin SDK가 write)
-      match /alerts/{aid} {
-        allow read: if request.auth != null;
-        allow write: if false;
-      }
-    }
-
-    // /tickets 대시보드가 collectionGroup('subscribers') + where('uid' == 본인) 쿼리로
-    // 본인이 구독한 모든 공연을 가져오는 경로. 위의 nested rule 만으론 collection group
-    // 쿼리가 차단되므로 path wildcard 매처를 명시.
-    // doc id 가 본인 uid 인 경우만 read — 다른 사용자의 구독 정보 enumerate 차단.
-    match /{path=**}/subscribers/{uid} {
-      allow read: if request.auth != null && request.auth.uid == uid;
+      // 알림 이력은 서버가 구독을 확인한 다음 화면에 필요한 필드만 반환한다.
     }
 
     match /users/{uid} {
-      allow read: if true;
+      // 공개 페이지는 사용자명으로 선택한 프로필 필드만 서버에서 읽는다.
+      allow get: if isOwner(uid);
 
       // 프로필 본문 — 본인만. quotaBytes는 콘솔에서만 수정 가능.
       // 알려진 한계: 본인이 usedBytes를 임의로 0으로 리셋해서 quota 우회 가능 (학기 프로젝트 용인).
       allow create: if isOwner(uid)
+        && !request.resource.data.keys().hasAny(['quotaBytes', 'fcmTokens'])
         && (!('bgmYoutubeUrl' in request.resource.data) || isYoutubeOrEmpty(request.resource.data.bgmYoutubeUrl))
         && (!('bgImageURL' in request.resource.data)
             || request.resource.data.bgImageURL == null
             || isFirebaseStorageUrl(request.resource.data.bgImageURL));
       allow update: if isOwner(uid)
         && !request.resource.data.diff(resource.data).affectedKeys()
-             .hasAny(['quotaBytes'])
+             .hasAny(['quotaBytes', 'fcmTokens'])
         && (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['bgmYoutubeUrl'])
             || isYoutubeOrEmpty(request.resource.data.bgmYoutubeUrl))
         && (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['bgImageURL'])
             || request.resource.data.bgImageURL == null
             || isFirebaseStorageUrl(request.resource.data.bgImageURL));
 
-      // FCM 디바이스 토큰 — 본인만 read/write. 공개 read 인 users/{uid} 문서에
-      // fcmTokens 배열을 보관하면 누구나 토큰을 enumerate 할 수 있어 서브컬렉션으로 분리.
+      // 기기의 개별 등록 상태는 소유자만 읽고, 기기 연결·해제는 서버가 처리한다.
       match /devices/{tid} {
-        allow read, write: if isOwner(uid);
+        allow get: if isOwner(uid);
       }
 
       // 통합 노드 컬렉션 (folder | article | link | html | 3d | pdf | md)

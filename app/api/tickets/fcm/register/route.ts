@@ -9,6 +9,7 @@ import { NextResponse } from 'next/server';
 import { FieldValue, Timestamp } from 'firebase-admin/firestore';
 import { getAuth } from 'firebase-admin/auth';
 import { adminDb } from '@/lib/firebase/admin';
+import { deviceKey } from '@/lib/tickets/deviceOwner';
 
 export const runtime = 'nodejs';
 
@@ -26,29 +27,41 @@ function tokenToDocId(token: string): string {
   return token.replace(/\//g, '_');
 }
 
-export async function POST(req: Request) {
+async function changeDevice(req: Request, remove: boolean) {
   let uid: string;
   try { uid = await requireUid(req); } catch { return new NextResponse('Unauthorized', { status: 401 }); }
 
-  const body = (await req.json()) as { token?: string; device?: string; checkOnly?: boolean };
-  if (!body.token || typeof body.token !== 'string' || body.token.length > 1000) {
+  const body = await req.json().catch(() => null) as { token?: string; device?: string; checkOnly?: boolean } | null;
+  if (!body || typeof body.token !== 'string' || !body.token || body.token.length > 1000 || ['.', '..'].includes(body.token)) {
     return NextResponse.json({ error: 'invalid token' }, { status: 400 });
   }
 
   const db = adminDb();
   const userRef = db.collection('users').doc(uid);
-  const deviceRef = userRef.collection('devices').doc(tokenToDocId(body.token));
-  if (body.checkOnly === true) {
-    return NextResponse.json({ registered: (await deviceRef.get()).exists }, {
-      headers: { 'Cache-Control': 'private, no-store' },
-    });
-  }
-
-  await deviceRef.set({
-    token: body.token,
-    device: body.device?.slice(0, 200) ?? '',
-    createdAt: Timestamp.now(),
+  const token = body.token;
+  const deviceId = tokenToDocId(token);
+  const deviceRef = userRef.collection('devices').doc(deviceId);
+  const owner = db.collection('ticketDeviceOwners').doc(deviceKey(token));
+  const registered = await db.runTransaction(async tx => {
+    const [binding, device] = await Promise.all([tx.get(owner), tx.get(deviceRef)]);
+    const prior = binding.get('uid');
+    if (remove) {
+      if (device.get('token') === token) tx.delete(deviceRef);
+      // A tombstone prevents an older duplicate registration being treated as a legacy device.
+      if (!binding.exists || prior === uid) tx.set(owner, { uid: null });
+      return false;
+    }
+    if (body.checkOnly === true) {
+      if (device.get('token') !== token || (binding.exists && prior !== uid && binding.get('needsConfirmation') !== true)) return false;
+      if (!binding.exists || binding.get('needsConfirmation') === true) tx.set(owner, { uid });
+      return true;
+    }
+    if (typeof prior === 'string' && prior !== uid) tx.delete(db.collection('users').doc(prior).collection('devices').doc(deviceId));
+    tx.set(owner, { uid });
+    tx.set(deviceRef, { token, device: typeof body.device === 'string' ? body.device.slice(0, 200) : '', createdAt: Timestamp.now() });
+    return true;
   });
+  if (remove || body.checkOnly) return NextResponse.json({ registered }, { headers: { 'Cache-Control': 'private, no-store' } });
 
   // 기존 users/{uid}.fcmTokens 배열 잔존분 정리 — 한 번이라도 register 호출되면 자동 cleanup.
   // 실패해도 무시 (필드가 원래 없는 케이스가 정상).
@@ -56,3 +69,6 @@ export async function POST(req: Request) {
 
   return NextResponse.json({ ok: true });
 }
+
+export const POST = (req: Request) => changeDevice(req, false);
+export const DELETE = (req: Request) => changeDevice(req, true);

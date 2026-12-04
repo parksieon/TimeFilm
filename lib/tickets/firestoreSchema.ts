@@ -27,6 +27,8 @@ export type ConcertState = {
   pendingGradeBits?: Record<string, string>;
   blockTotal?: Record<string, number>;
   checkedAt?: Timestamp;
+  lastRequestAt?: number;
+  pendingSeatReadAt?: number;
   retryAfter?: number;
   readStatus?: SeatReadState;
   measuredBlocks?: number;
@@ -40,6 +42,7 @@ export type ConcertState = {
 };
 
 export type ConcertDoc = {
+  lastAlertAt?: Timestamp;
   grades?: SeatGrade[];
   goodsCode: string;
   placeCode: string;
@@ -67,6 +70,7 @@ export type SubscriberDoc = {
 };
 
 export type SubscriptionRow = {
+  retryAfter?: number;
   gradeNames?: string[];
   readStatus?: SeatReadState;
   hasSnapshot?: boolean;

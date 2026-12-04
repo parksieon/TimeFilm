@@ -63,7 +63,7 @@ function Subscriptions({ user }: { user: User }) {
             <ConcertCard key={r.id} concertId={r.id} goodsCode={r.goodsCode} name={r.name}
               playSeq={r.playSeq} subscriberEnabled={r.enabled} myBlockCount={r.myBlocks}
               totalAvail={r.totalAvail} totalSeats={r.totalSeats}
-              gradeNames={r.gradeNames} hasSnapshot={!!r.hasSnapshot} exactSize={!!r.exactSize} readStatus={r.readStatus}
+              gradeNames={r.gradeNames} hasSnapshot={!!r.hasSnapshot} exactSize={!!r.exactSize} readStatus={r.readStatus} retryAfter={r.retryAfter}
               updatedAt={r.updatedAt ? new Date(r.updatedAt) : null}
               playStartDate={r.playStartDate} playEndDate={r.playEndDate} onChanged={refresh} />
           ))}</div>}

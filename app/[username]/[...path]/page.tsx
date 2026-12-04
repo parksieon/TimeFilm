@@ -3,7 +3,7 @@
 import { use, useEffect, useState } from "react";
 import Link from "next/link";
 import { getProfileByUsername } from "@/lib/user";
-import { getNodeTreeByUsername, getNodeByPath, type Node } from "@/lib/nodes";
+import { getPublicChildren, getNodeByPath, type Node } from "@/lib/nodes";
 import { PublicFolderView } from "@/components/PublicFolderView";
 import { LeafView } from "@/components/LeafView";
 import { isSafeHttpUrl } from "@/lib/url-safe";
@@ -61,14 +61,8 @@ export default function NestedPage({ params }: PageProps) {
       }
 
       // 폴더 → 자식 카드 목록
-      const tree = await getNodeTreeByUsername(username);
+      const folderChildren = await getPublicChildren(profile.uid, node.id);
       if (cancelled) return;
-      const allNodes = tree?.nodes ?? [];
-      const folderChildren = allNodes
-        .filter(
-          (n) => n.parentId === node.id && n.effectiveVisibility === "public"
-        )
-        .sort((a, b) => a.order - b.order);
       setResult({ state: "folder", folder: node, children: folderChildren });
     })();
     return () => {

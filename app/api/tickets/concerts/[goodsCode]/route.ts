@@ -78,7 +78,10 @@ export async function PATCH(req: Request, { params }: { params: Promise<{ goodsC
       if (union.size > c.blocks.length) tx.update(concertRef, { blocks: [...union.values()] });
       update.blocks = selected;
     }
-    if (Object.keys(update).length) tx.update(subRef, update);
+    if (Object.keys(update).length) {
+      tx.update(subRef, update);
+      tx.set(concertRef.collection('signals').doc('status'), { observedAt: Timestamp.now() });
+    }
     return 200;
   });
   if (status !== 200) return NextResponse.json({ error: status === 404 ? '구독한 공연이 아닙니다.' : '선택한 구역과 등급을 확인해 주세요.' }, { status });
@@ -97,16 +100,17 @@ export async function DELETE(req: Request, { params }: { params: Promise<{ goods
   await db.runTransaction(async tx => {
     const [c, s] = await Promise.all([tx.get(concertRef), tx.get(subRef)]);
     if (!s.exists) return;
-    tx.delete(subRef);
     if (c.exists) {
-      const data = c.data() as ConcertDoc;
-      const newCount = Math.max(0, (data.subscriberCount ?? 1) - 1);
+      const count = await tx.get(concertRef.collection('subscribers').count());
+      const newCount = Math.max(0, count.data().count - 1);
       tx.update(concertRef, {
         subscriberCount: newCount,
-        enabled: newCount > 0,
+        enabled: newCount > 0 && c.get('enabled') === true,
         updatedAt: Timestamp.now(),
       });
     }
+    tx.delete(subRef);
+    tx.set(concertRef.collection('signals').doc('status'), { observedAt: Timestamp.now() });
   });
 
   return NextResponse.json({ ok: true });

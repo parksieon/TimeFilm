@@ -42,7 +42,7 @@ export async function listSubscriptions(uid: string): Promise<SubscriptionRow[]>
       id: snap.id, goodsCode: c.goodsCode, name: c.name, playSeq: c.playSeq,
       enabled: sub.enabled, myBlocks: (sub.blocks ?? []).length,
       gradeNames: (sub.gradeCodes ?? []).map(code => c.grades?.find(g => g.code === code)?.name ?? code),
-      hasSnapshot: !!c.state?.measuredBlocks, readStatus: c.state?.readStatus,
+      hasSnapshot: !!c.state?.measuredBlocks, readStatus: c.state?.readStatus, retryAfter: c.state?.retryAfter,
       exactSize: !!c.state?.measuredBlocks && Object.keys(c.state?.blockTotal ?? {}).length === c.state.measuredBlocks,
       totalAvail: c.state?.totalAvail ?? 0, totalSeats: c.state?.totalSeats ?? 0,
       updatedAt: c.state?.updatedAt?.toMillis() ?? null,

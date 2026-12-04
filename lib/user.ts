@@ -39,7 +39,7 @@ export async function getProfile(uid: string): Promise<UserProfile | null> {
   try {
     const snap = await getDoc(doc(db, "users", uid));
     if (!snap.exists()) return null;
-    return { uid, ...(snap.data() as Omit<UserProfile, "uid">) };
+    return { ...(snap.data() as Omit<UserProfile, "uid">), uid };
   } catch (err) {
     console.error("getProfile failed:", err);
     return null;
@@ -50,10 +50,9 @@ export async function getProfileByUsername(
   username: string
 ): Promise<UserProfile | null> {
   try {
-    const mappingSnap = await getDoc(doc(db, "usernames", username));
-    if (!mappingSnap.exists()) return null;
-    const uid = mappingSnap.data().uid as string;
-    return getProfile(uid);
+    if (!isValidUsername(username)) return null;
+    const res = await fetch(`/api/public-profile/${encodeURIComponent(username)}`, { cache: "no-store" });
+    return res.ok ? await res.json() as UserProfile : null;
   } catch (err) {
     console.error("getProfileByUsername failed:", err);
     return null;

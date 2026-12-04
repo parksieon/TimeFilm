@@ -7,7 +7,7 @@ import {
   getProfileByUsername,
   type UserProfile,
 } from "@/lib/user";
-import { getNodeTreeByUsername, type Node } from "@/lib/nodes";
+import { getPublicChildren, type Node } from "@/lib/nodes";
 import { PublicFolderView } from "@/components/PublicFolderView";
 import { MiniBgmPlayer } from "@/components/MiniBgmPlayer";
 import { isFirebaseStorageUrl } from "@/lib/url-safe";
@@ -34,13 +34,8 @@ export default function UsernamePage({ params }: PageProps) {
       }
       setProfile(p);
 
-      const tree = await getNodeTreeByUsername(username);
+      const children = await getPublicChildren(p.uid, null);
       if (cancelled) return;
-      const children = tree?.nodes
-        .filter(
-          (n) => n.parentId === null && n.effectiveVisibility === "public"
-        )
-        .sort((a, b) => a.order - b.order) ?? [];
       setRootChildren(children);
       setLoading(false);
     })();

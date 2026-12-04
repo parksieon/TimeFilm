@@ -6,6 +6,7 @@ import Link from 'next/link';
 import { useState } from 'react';
 import { getAuth } from 'firebase/auth';
 import { firebaseApp } from '@/lib/firebase';
+import { SeatReadStatus } from './SeatReadStatus';
 import type { SeatReadState } from '@/lib/tickets/firestoreSchema';
 
 type Props = {
@@ -13,6 +14,7 @@ type Props = {
   hasSnapshot: boolean;
   exactSize: boolean;
   readStatus?: SeatReadState;
+  retryAfter?: number;
   concertId: string;
   playSeq: string;
   goodsCode: string;
@@ -48,6 +50,7 @@ export function ConcertCard({
   hasSnapshot,
   exactSize,
   readStatus,
+  retryAfter,
   goodsCode,
   name,
   subscriberEnabled,
@@ -142,11 +145,11 @@ export function ConcertCard({
         <Stat label="조회한 좌석" value={exactSize ? `${totalSeats}석` : '—'} />
       </div>
       <p className="mt-2 text-xs">알림 등급 · {gradeNames?.length ? gradeNames.join(' · ') : '전체 등급'}</p>
-      {readStatus && readStatus !== 'ok' && <p className="text-xs text-amber-800">{readStatus === 'limited' ? '예매처 조회 제한 중' : readStatus === 'partial' ? '일부 구역만 확인됨' : '예매처 좌석 조회 실패'}</p>}
+      <SeatReadStatus status={readStatus} retryAfter={retryAfter} />
 
       <div className="mt-3 flex items-center justify-between text-xs text-gray-500">
         {error && <span role="alert" className="text-red-600">{error}</span>}
-        <span>{updatedAt ? `업데이트 ${updatedAt.toLocaleTimeString('ko-KR')}` : '아직 폴링 전'}</span>
+        <span>{updatedAt ? `업데이트 ${updatedAt.toLocaleTimeString('ko-KR')}` : '좌석 확인 기록 없음'}</span>
         <button onClick={unsubscribe} disabled={busy} className="text-red-500 hover:underline">
           구독 해제
         </button>

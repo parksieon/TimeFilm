@@ -4,6 +4,7 @@
 import { NextResponse } from 'next/server';
 import { Timestamp } from 'firebase-admin/firestore';
 import { adminDb } from '@/lib/firebase/admin';
+import { hasPendingSeatRead } from '@/lib/tickets/sharedSeatRead';
 import { pollConcert, type PollOutcome } from '@/lib/tickets/poll';
 import type { ConcertDoc } from '@/lib/tickets/firestoreSchema';
 
@@ -57,13 +58,25 @@ export async function GET(req: Request) {
     );
   }
 
-  const results = await Promise.allSettled(active.map(d => pollConcert(d)));
+  const now = Date.now();
+  const due = active.filter(d => !(d.get('state.retryAfter') > now) ||
+    hasPendingSeatRead(d.get('state.pendingSeatReadAt'), d.get('state.checkedAt')?.toMillis?.() ?? 0, now));
+  const lastAttempt = (d: typeof due[number]) => Math.max(d.get('schedulerAttemptAt') ?? 0, d.get('state.checkedAt')?.toMillis?.() ?? 0, d.get('state.lastRequestAt') ?? 0);
+  const pending = (d: typeof due[number]) => hasPendingSeatRead(d.get('state.pendingSeatReadAt'), d.get('state.checkedAt')?.toMillis?.() ?? 0, now);
+  due.sort((a, b) => Number(pending(b)) - Number(pending(a)) || lastAttempt(a) - lastAttempt(b) || a.id.localeCompare(b.id));
+  const selected = due.slice(0, 3);
+  const results = await Promise.allSettled(selected.map(async d => {
+    await d.ref.update({ schedulerAttemptAt: now });
+    return pollConcert(d);
+  }));
   const summary = results.map<PollOutcome | { ok: false; error: string }>(r =>
     r.status === 'fulfilled' ? r.value : { ok: false, error: r.reason?.message ?? 'unknown' }
   );
 
   return NextResponse.json({
-    polled: active.length,
+    polled: selected.length,
+    deferred: due.length - selected.length,
+    coolingDown: active.length - due.length,
     expired: expiredIds.length,
     notified: summary.reduce((a, r) => a + ('notified' in r ? r.notified ?? 0 : 0), 0),
     results: summary,

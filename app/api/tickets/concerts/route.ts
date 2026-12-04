@@ -101,6 +101,16 @@ export async function POST(req: Request) {
     const selected = codes.map(code => known.get(code)!);
 
     const now = Timestamp.now();
+    const wasEnabled = concertSnap.get('enabled') === true;
+    const membershipCount = concertSnap.exists ? (await tx.get(concertRef.collection('subscribers').count())).data().count : 0;
+    if (!wasEnabled) {
+      const guard = db.collection('ticketOperations').doc('admission');
+      await tx.get(guard);
+      const active = await tx.get(db.collection('concerts').where('enabled', '==', true).select('monitorOwner', 'createdBy').limit(30));
+      const own = active.docs.filter(item => (item.get('monitorOwner') ?? item.get('createdBy')) === uid);
+      if (active.size >= 30 || own.length >= 8) return 'capacity';
+      tx.set(guard, { updatedAt: now });
+    }
     if (!concertSnap.exists) {
       const doc: ConcertDoc = {
         goodsCode: body.goodsCode,
@@ -128,7 +138,8 @@ export async function POST(req: Request) {
         grades: summary.grades,
         blocks: merged,
         enabled: true,
-        subscriberCount: subSnap.exists ? existing.subscriberCount : (existing.subscriberCount ?? 0) + 1,
+        ...(!wasEnabled ? { monitorOwner: uid } : {}),
+        subscriberCount: membershipCount + (subSnap.exists ? 0 : 1),
         updatedAt: now,
       };
       // 기존 공연 doc 에 일자가 없으면 backfill (마이그레이션)
@@ -145,9 +156,11 @@ export async function POST(req: Request) {
       createdAt: subSnap.exists ? (subSnap.get('createdAt') as Timestamp) ?? now : now,
     };
     tx.set(subRef, subDoc, { merge: true });
+    tx.set(concertRef.collection('signals').doc('status'), { observedAt: now });
     return concertRef.id;
   });
 
+  if (concertId === 'capacity') return NextResponse.json({ error: '새 회차 감시 한도에 도달했습니다. 기존 회차 구독은 이용할 수 있습니다.' }, { status: 429 });
   if (!concertId) return NextResponse.json({ error: '이 공연의 구역을 다시 확인해 주세요.' }, { status: 400 });
   return NextResponse.json({ ok: true, goodsCode: body.goodsCode, concertId });
 }

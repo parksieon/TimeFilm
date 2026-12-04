@@ -4,14 +4,16 @@
 
 import { use, useEffect, useState } from 'react';
 import { doc, getFirestore, onSnapshot } from 'firebase/firestore';
-import { getAuth } from 'firebase/auth';
+import type { User } from 'firebase/auth';
 import { firebaseApp } from '@/lib/firebase';
 import { useAuth } from '@/context/auth-context';
 import { SubscriptionGrades } from '@/components/tickets/SubscriptionGrades';
+import { SeatReadStatus, useRetryDeadline } from '@/components/tickets/SeatReadStatus';
 import { AlertHistoryList } from '@/components/tickets/AlertHistoryList';
-import type { ConcertDoc } from '@/lib/tickets/firestoreSchema';
+import type { ConcertView } from '@/lib/tickets/concertView';
 
 type TestResult = {
+  observedAt: number;
   totalAvail: number;
   totalSeats: number | null;
   partial: boolean;
@@ -35,31 +37,64 @@ function todayYYYYMMDD_KST(): string {
 export default function ConcertDetailPage({ params }: { params: Promise<{ goodsCode: string }> }) {
   const { goodsCode } = use(params);
   const { user, loading } = useAuth();
-  const [concert, setConcert] = useState<ConcertDoc | null>(null);
+  if (loading) return <p>로그인 확인 중…</p>;
+  if (!user) return <p>공연을 등록한 계정으로 로그인해 주세요.</p>;
+  return <ConcertDetail key={goodsCode + '-' + user.uid} goodsCode={goodsCode} user={user} />;
+}
+
+function ConcertDetail({ goodsCode, user }: { goodsCode: string; user: User }) {
+  const [concert, setConcert] = useState<ConcertView | null>(null);
   const [testing, setTesting] = useState(false);
+  const [busyUntil, setBusyUntil] = useState(0);
+  const retryAt = Math.max(busyUntil, concert?.state?.retryAfter ?? 0);
+  const now = useRetryDeadline(retryAt);
   const [test, setTest] = useState<TestResult | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    if (!user) return;
-    const db = getFirestore(firebaseApp);
-    const unsub = onSnapshot(doc(db, 'concerts', goodsCode), snap => {
-      if (snap.exists()) setConcert(snap.data() as ConcertDoc);
-    }, () => setError('공연을 불러올 수 없습니다. 로그인 상태를 확인해 주세요.'));
-    return unsub;
+    let current: AbortController | undefined;
+    const refresh = async () => {
+      current?.abort();
+      const ac = new AbortController();
+      current = ac;
+      try {
+        const res = await fetch('/api/tickets/concerts/' + encodeURIComponent(goodsCode) + '/status', {
+          headers: { Authorization: 'Bearer ' + await user.getIdToken() }, signal: ac.signal, cache: 'no-store',
+        });
+        if (!res.ok) throw new Error();
+        const view: ConcertView = await res.json();
+        if (!ac.signal.aborted) { setConcert(view); setError(null); }
+      } catch {
+        if (!ac.signal.aborted) { setConcert(null); setError('공연을 불러올 수 없습니다. 구독한 계정인지 확인해 주세요.'); }
+      }
+    };
+    void refresh();
+    let timer: number | undefined;
+    const signal = doc(getFirestore(firebaseApp), 'concerts', goodsCode, 'signals', 'status');
+    const unsub = onSnapshot(signal, snap => { if (snap.exists() && !snap.metadata.fromCache) void refresh(); },
+      () => { timer = window.setInterval(() => { if (!document.hidden) void refresh(); }, 60_000); });
+    const onVisible = () => { if (!document.hidden) void refresh(); };
+    document.addEventListener('visibilitychange', onVisible);
+    return () => { unsub(); current?.abort(); clearInterval(timer); document.removeEventListener('visibilitychange', onVisible); };
   }, [goodsCode, user]);
 
   async function runTest() {
     setError(null);
     setTesting(true);
     try {
-      const idToken = await getAuth(firebaseApp).currentUser?.getIdToken();
+      const idToken = await user.getIdToken();
       const res = await fetch(`/api/tickets/concerts/${goodsCode}/test`, {
         headers: { Authorization: `Bearer ${idToken}` },
         cache: 'no-store',
       });
-      if (!res.ok) throw new Error((await res.json().catch(() => null))?.error ?? '좌석을 확인할 수 없습니다.');
-      setTest((await res.json()) as TestResult);
+      const data = await res.json().catch(() => null);
+      if (!res.ok) {
+        if (typeof data?.retryAfter === 'number') setBusyUntil(data.retryAfter);
+        if (res.status === 429 && data?.retryAfter) return;
+        throw new Error(data?.error ?? '좌석을 확인할 수 없습니다.');
+      }
+      setBusyUntil(0);
+      setTest(data as TestResult);
     } catch (e) {
       setError((e as Error).message);
     } finally {
@@ -67,8 +102,7 @@ export default function ConcertDetailPage({ params }: { params: Promise<{ goodsC
     }
   }
 
-  if (!loading && !user) return <div className="text-sm">공연을 등록한 계정으로 로그인해 주세요.</div>;
-  if (!concert || !user) return <div className="text-sm text-gray-500">{error || '불러오는 중…'}</div>;
+  if (!concert) return <div className="text-sm text-gray-500">{error || '불러오는 중…'}</div>;
 
   const state = concert.state;
   const measured = !!state?.measuredBlocks;
@@ -100,17 +134,13 @@ export default function ConcertDetailPage({ params }: { params: Promise<{ goodsC
         <div className="text-sm mt-2">
           마지막 확인 잔여석 <span className="font-semibold">{measured ? `${state.totalAvail}석` : '미확인'}</span>
           {hasExactTotal && ` / 조회한 ${state.totalSeats}석`}{' '}
-          {state?.updatedAt?.toDate && (
+          {state?.updatedAt && (
             <span className="text-xs text-gray-500">
-              (업데이트 {state.updatedAt.toDate().toLocaleString('ko-KR')})
+              (업데이트 {new Date(state.updatedAt).toLocaleString('ko-KR')})
             </span>
           )}
         </div>
-        {state?.readStatus && state.readStatus !== 'ok' && (
-          <p className="mt-1 text-sm text-amber-800">{state.readStatus === 'limited'
-            ? '예매처가 좌석 조회를 일시 제한했습니다.' : state.readStatus === 'partial'
-            ? '일부 구역의 좌석만 확인했습니다.' : '최근 조회에서 좌석 상태를 확인할 수 없었습니다.'}</p>
-        )}
+        <SeatReadStatus status={state?.readStatus} retryAfter={state?.retryAfter} />
         <a
           href={`https://nol.yanolja.com/ticket/products/${concert.goodsCode}`}
           target="_blank"
@@ -128,13 +158,14 @@ export default function ConcertDetailPage({ params }: { params: Promise<{ goodsC
           <h3 className="font-semibold">블록별 현재 상태</h3>
           <button
             onClick={runTest}
-            disabled={testing}
+            disabled={testing || retryAt > now}
             className="px-3 py-1 bg-blue-600 text-white rounded text-sm hover:bg-blue-700 disabled:opacity-50"
           >
-            {testing ? '확인 중…' : '지금 확인'}
+            {testing ? '확인 중…' : retryAt > now ? '재조회 대기' : '지금 확인'}
           </button>
         </div>
         {error && <div className="text-sm text-red-600 mb-2">{error}</div>}
+        {test?.observedAt && <p className="text-xs text-gray-500">확인 시각 {new Date(test.observedAt).toLocaleTimeString('ko-KR')} · 1분 이내 결과 공유</p>}
         {test?.partial && <p className="text-xs text-amber-800">일부 구역만 확인했습니다.</p>}
 
         <table className="w-full text-sm">
@@ -182,7 +213,7 @@ export default function ConcertDetailPage({ params }: { params: Promise<{ goodsC
 
       <section>
         <h3 className="font-semibold mb-2">알림 이력 (최근 20개)</h3>
-        <AlertHistoryList goodsCode={goodsCode} />
+        <AlertHistoryList key={`${goodsCode}-${user.uid}`} goodsCode={goodsCode} user={user} lastAlertAt={concert.lastAlertAt} />
       </section>
     </div>
   );

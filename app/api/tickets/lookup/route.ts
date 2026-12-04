@@ -95,6 +95,7 @@ export async function GET(req: Request) {
     }
   }
 
+  let cacheHit = layout !== null;
   // Fall back to hardcoded preset (faster than network probe) if a known venue.
   if (!layout && summary.supported) {
     const preset = presetAsLayout(summary.venueTemplate);
@@ -106,7 +107,16 @@ export async function GET(req: Request) {
     try {
       layout = await resolveSeatLayout(goodsCode, summary.placeCode, '001');
     } catch (e) {
-      return NextResponse.json({ error: `Layout resolve failed: ${(e as Error).message}` }, { status: 502 });
+      const failure = e as Error & { status?: number; retryAfter?: string };
+      const previous = venueSnap.data() as VenueDoc | undefined;
+      if (previous?.blocks?.length && previous.groups?.length) {
+        layout = { blocks: previous.blocks, groups: previous.groups, totalSeats: previous.totalSeats ?? 0,
+          resolvedAt: previous.resolvedAt?.toMillis?.() ?? 0, source: previous.source };
+        cacheHit = true;
+      } else {
+        return NextResponse.json({ error: failure.message }, { status: failure.status === 429 ? 429 : 502,
+          headers: failure.status === 429 && failure.retryAfter ? { 'Retry-After': failure.retryAfter } : {} });
+      }
     }
     if (layout.blocks.length === 0) {
       return NextResponse.json({ error: '좌석 layout 을 가져올 수 없습니다 (좌석 페이지 비공개일 수 있음)' }, { status: 502 });
@@ -114,7 +124,7 @@ export async function GET(req: Request) {
   }
 
   // Registration validates the chosen block codes against this layout.
-  await venueRef
+  if (!cacheHit) await venueRef
     .set(
       {
         placeCode: summary.placeCode,

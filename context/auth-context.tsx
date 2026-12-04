@@ -15,6 +15,7 @@ import {
 } from "firebase/auth";
 import { auth, googleProvider } from "@/lib/firebase";
 import { upsertUserProfile } from "@/lib/user";
+import { detachBrowserPush } from "@/lib/tickets/detachBrowserPush";
 
 interface AuthContextType {
   user: User | null;
@@ -74,7 +75,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   };
 
   const signOut = async () => {
+    const current = auth.currentUser;
+    const detached = !current || await detachBrowserPush(current).catch(() => false);
     await firebaseSignOut(auth);
+    if (!detached) alert("로그아웃했습니다. 이 기기의 알림 해제를 확인하지 못했습니다. 공용 기기에서는 브라우저의 사이트 알림 권한을 꺼 주세요.");
   };
 
   return (
