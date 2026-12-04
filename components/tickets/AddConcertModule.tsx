@@ -1,6 +1,6 @@
 // /components/tickets/AddConcertModule.tsx
 // URL-paste-only UX. Calls /api/tickets/lookup which:
-//   - Hits Interpark summary for goodsName + placeCode + placeName
+//   - Reads the public NOL product page for goodsName + placeCode + placeName
 //   - Looks up /venues/{placeCode} cache, falls back to live externalSeatMeta probe
 //   - Returns a grouped block layout so EVERY Interpark venue is supported, not just presets
 'use client';
@@ -44,38 +44,50 @@ export function AddConcertModule() {
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const lookup = useCallback(async (raw: string) => {
+  const lookup = useCallback(async (raw: string, signal: AbortSignal) => {
     setError(null);
     setData(null);
     setBlocks([]);
     if (!raw.trim()) return;
-    if (!extractGoodsCode(raw)) {
-      setError('Interpark 공연 URL 또는 goodsCode 를 입력해주세요');
+    const goodsCode = extractGoodsCode(raw);
+    if (!goodsCode) {
+      setError('NOL 티켓·인터파크 공연 링크 또는 공연번호를 입력해 주세요.');
       return;
     }
     setLooking(true);
     try {
       const idToken = await getAuth(firebaseApp).currentUser?.getIdToken();
       if (!idToken) throw new Error('로그인이 필요합니다');
-      const res = await fetch(`/api/tickets/lookup?url=${encodeURIComponent(raw)}`, {
+      const res = await fetch(`/api/tickets/lookup?url=${goodsCode}`, {
         headers: { Authorization: `Bearer ${idToken}` },
+        signal,
       });
-      if (!res.ok) throw new Error(await res.text());
+      if (!res.ok) {
+        const message = res.headers.get('content-type')?.includes('application/json')
+          ? (await res.json()).error
+          : await res.text();
+        throw new Error(message || '공연 정보를 불러올 수 없습니다.');
+      }
       const j = (await res.json()) as LookupResponse;
+      if (signal.aborted) return;
       setData(j);
       setPlaySeq(j.defaults.playSeq);
       setBlocks(j.defaults.blocks);
     } catch (e) {
-      setError((e as Error).message);
+      if (!signal.aborted) setError((e as Error).message);
     } finally {
-      setLooking(false);
+      if (!signal.aborted) setLooking(false);
     }
   }, []);
 
   useEffect(() => {
     if (!url) return;
-    const t = setTimeout(() => lookup(url), 400);
-    return () => clearTimeout(t);
+    const controller = new AbortController();
+    const t = setTimeout(() => lookup(url, controller.signal), 400);
+    return () => {
+      clearTimeout(t);
+      controller.abort();
+    };
   }, [url, lookup]);
 
   async function submit(e: React.FormEvent) {
@@ -127,11 +139,16 @@ export function AddConcertModule() {
       <h2 className="text-lg font-semibold">공연 추가</h2>
 
       <label className="block">
-        <span className="text-sm">Interpark 공연 URL 붙여넣기</span>
+        <span className="text-sm">NOL 티켓·인터파크 공연 링크 또는 공연번호</span>
         <input
           value={url}
-          onChange={e => setUrl(e.target.value)}
-          placeholder="https://tickets.interpark.com/goods/26004120"
+          onChange={e => {
+            setUrl(e.target.value);
+            setData(null);
+            setError(null);
+            setLooking(false);
+          }}
+          placeholder="https://nol.yanolja.com/ticket/products/26001421"
           className="mt-1 w-full border rounded px-2 py-1.5 font-mono text-sm"
           autoFocus
         />

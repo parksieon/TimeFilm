@@ -3,7 +3,7 @@
 //
 // Flow:
 //  1. Parse goodsCode from input.
-//  2. Hit api-ticketfront.interpark.com summary → goodsName, placeCode, placeName.
+//  2. Read goodsName, placeCode and placeName from the public NOL product page.
 //  3. Look up /venues/{placeCode} in Firestore (global cache, populated by first user).
 //  4. Cache miss → call resolveSeatLayout (externalSeatMeta crawler) → save to /venues.
 //  5. Return { meta, layout } so the client renders block selection without manual presets.
