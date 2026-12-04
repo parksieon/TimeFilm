@@ -30,7 +30,7 @@ export async function POST(req: Request) {
   let uid: string;
   try { uid = await requireUid(req); } catch { return new NextResponse('Unauthorized', { status: 401 }); }
 
-  const body = (await req.json()) as { token?: string; device?: string };
+  const body = (await req.json()) as { token?: string; device?: string; checkOnly?: boolean };
   if (!body.token || typeof body.token !== 'string' || body.token.length > 1000) {
     return NextResponse.json({ error: 'invalid token' }, { status: 400 });
   }
@@ -38,6 +38,11 @@ export async function POST(req: Request) {
   const db = adminDb();
   const userRef = db.collection('users').doc(uid);
   const deviceRef = userRef.collection('devices').doc(tokenToDocId(body.token));
+  if (body.checkOnly === true) {
+    return NextResponse.json({ registered: (await deviceRef.get()).exists }, {
+      headers: { 'Cache-Control': 'private, no-store' },
+    });
+  }
 
   await deviceRef.set({
     token: body.token,

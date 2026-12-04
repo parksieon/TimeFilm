@@ -4,7 +4,11 @@
 // a sign-in prompt here when there's no user.
 import type { ReactNode } from 'react';
 
-export const metadata = { title: '취소표 모니터' };
+export const metadata = {
+  title: '취소표 모니터', manifest: '/tickets/manifest.webmanifest',
+  appleWebApp: { capable: true, title: '취소표 알림' },
+  icons: { apple: '/tickets/icon-192.png' },
+};
 
 export default function TicketsLayout({ children }: { children: ReactNode }) {
   return (

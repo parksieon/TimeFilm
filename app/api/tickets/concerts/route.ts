@@ -3,7 +3,8 @@
 // Body: { goodsCode, placeCode, playSeq, venueTemplate, name, blocks: BlockSpec[] }
 // Uses the caller's Firebase ID token (sent in Authorization header) to verify identity.
 import { NextResponse } from 'next/server';
-import { FieldValue, Timestamp } from 'firebase-admin/firestore';
+import { Timestamp } from 'firebase-admin/firestore';
+import { listSubscriptions } from '@/lib/tickets/subscriptions';
 import { adminDb } from '@/lib/firebase/admin';
 import { getAuth } from 'firebase-admin/auth';
 import type { BlockSpec, ConcertDoc, SubscriberDoc, VenueTemplate } from '@/lib/tickets/firestoreSchema';
@@ -28,6 +29,17 @@ type Body = {
   playStartDate?: string;  // YYYYMMDD (인터파크 summary 형식)
   playEndDate?: string;
 };
+
+export async function GET(req: Request) {
+  let uid: string;
+  try { uid = await requireUid(req); } catch { return new NextResponse('Unauthorized', { status: 401 }); }
+  const headers = { 'Cache-Control': 'private, no-store', Vary: 'Authorization' };
+  try {
+    return NextResponse.json({ rows: await listSubscriptions(uid) }, { headers });
+  } catch {
+    return NextResponse.json({ error: '구독 목록을 불러올 수 없습니다.' }, { status: 503, headers });
+  }
+}
 
 function validate(body: Body): string | null {
   if (!body.goodsCode || !/^\d+$/.test(body.goodsCode)) return 'invalid goodsCode';

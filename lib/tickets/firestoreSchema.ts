@@ -50,6 +50,20 @@ export type SubscriberDoc = {
   createdAt: Timestamp;
 };
 
+export type SubscriptionRow = {
+  id: string;
+  goodsCode: string;
+  name: string;
+  playSeq: string;
+  enabled: boolean;
+  myBlocks: number;
+  totalAvail: number;
+  totalSeats: number;
+  updatedAt: number | null;
+  playStartDate?: string;
+  playEndDate?: string;
+};
+
 export type AlertDoc = {
   increasedBlocks: { code: string; delta: number; label: string }[];
   totalDelta: number;

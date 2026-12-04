@@ -8,6 +8,8 @@ import { getAuth } from 'firebase/auth';
 import { firebaseApp } from '@/lib/firebase';
 
 type Props = {
+  concertId: string;
+  playSeq: string;
   goodsCode: string;
   name: string;
   subscriberEnabled: boolean;
@@ -35,6 +37,8 @@ function todayYYYYMMDD_KST(): string {
 }
 
 export function ConcertCard({
+  concertId,
+  playSeq,
   goodsCode,
   name,
   subscriberEnabled,
@@ -47,7 +51,8 @@ export function ConcertCard({
   onChanged,
 }: Props) {
   const [busy, setBusy] = useState(false);
-  const [enabled, setEnabled] = useState(subscriberEnabled);
+  const enabled = subscriberEnabled;
+  const [error, setError] = useState('');
 
   const startStr = fmtDate(playStartDate);
   const endStr = fmtDate(playEndDate);
@@ -61,13 +66,16 @@ export function ConcertCard({
     setBusy(true);
     try {
       const idToken = await getAuth(firebaseApp).currentUser?.getIdToken();
-      await fetch(`/api/tickets/concerts/${goodsCode}`, {
+      const res = await fetch(`/api/tickets/concerts/${concertId}`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${idToken}` },
         body: JSON.stringify({ enabled: !enabled }),
       });
-      setEnabled(!enabled);
+      if (!res.ok) throw new Error();
+      setError('');
       onChanged?.();
+    } catch {
+      setError('알림 설정을 저장하지 못했습니다.');
     } finally {
       setBusy(false);
     }
@@ -78,11 +86,14 @@ export function ConcertCard({
     setBusy(true);
     try {
       const idToken = await getAuth(firebaseApp).currentUser?.getIdToken();
-      await fetch(`/api/tickets/concerts/${goodsCode}`, {
+      const res = await fetch(`/api/tickets/concerts/${concertId}`, {
         method: 'DELETE',
         headers: { Authorization: `Bearer ${idToken}` },
       });
+      if (!res.ok) throw new Error();
       onChanged?.();
+    } catch {
+      setError('구독을 해제하지 못했습니다.');
     } finally {
       setBusy(false);
     }
@@ -92,10 +103,10 @@ export function ConcertCard({
     <div className={`border rounded-lg p-4 bg-white shadow-sm ${expired ? 'opacity-60' : ''}`}>
       <div className="flex items-start justify-between gap-3">
         <div>
-          <Link href={`/tickets/${goodsCode}`} className="font-semibold hover:underline">
+          <Link href={`/tickets/${concertId}`} className="font-semibold hover:underline">
             {name}
           </Link>
-          <div className="text-xs text-gray-500 font-mono">{goodsCode}</div>
+          <div className="text-xs text-gray-500 font-mono">{goodsCode} · {playSeq}회차</div>
           {dateLabel && (
             <div className={`text-xs mt-0.5 ${expired ? 'text-gray-400' : 'text-gray-600'}`}>
               {dateLabel}{expired && ' · 종료'}
@@ -118,11 +129,12 @@ export function ConcertCard({
 
       <div className="mt-3 grid grid-cols-3 gap-2 text-center">
         <Stat label="내 블록" value={String(myBlockCount)} />
-        <Stat label="현재 가능" value={`${totalAvail}석`} highlight={totalAvail > 0} />
-        <Stat label="전체" value={`${totalSeats}석`} />
+        <Stat label="현재 가능" value={totalSeats ? `${totalAvail}석` : '미확인'} highlight={totalAvail > 0} />
+        <Stat label="조회한 좌석" value={totalSeats ? `${totalSeats}석` : '—'} />
       </div>
 
       <div className="mt-3 flex items-center justify-between text-xs text-gray-500">
+        {error && <span role="alert" className="text-red-600">{error}</span>}
         <span>{updatedAt ? `업데이트 ${updatedAt.toLocaleTimeString('ko-KR')}` : '아직 폴링 전'}</span>
         <button onClick={unsubscribe} disabled={busy} className="text-red-500 hover:underline">
           구독 해제
